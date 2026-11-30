@@ -102,12 +102,7 @@ class SDK
             $auction
           ]
         ];
-        return $this->client->requestAsync('POST', '/v2/auctions', [
-         'json' => $body
-     ])->then(
-         $this->handleResponse(),
-         $this->handleException('Auction creation failed')
-     );
+        return $this->post('/v2/auctions', $body, 'Auction creation failed');
     }
 
     /**
@@ -126,12 +121,7 @@ class SDK
          $auction
        ]
      ];
-        return $this->client->requestAsync('POST', '/v2/auctions', [
-       'json' => $body
-     ])->then(
-         $this->handleResponse(),
-         $this->handleException('Auction creation failed')
-     );
+        return $this->post('/v2/auctions', $body, 'Auction creation failed');
     }
 
     /**
@@ -183,12 +173,7 @@ class SDK
         } else {
           throw new \Exception("Invalid event type: {$event_type}");
         }
-        return $this->client->requestAsync('POST', '/v2/events', [
-         'json' => $payload
-      ])->then(
-          $this->handleResponse(),
-          $this->handleException('Event creation failed')
-      );
+        return $this->post('/v2/events', $payload, 'Event creation failed');
     }
 
     /**
@@ -234,6 +219,36 @@ class SDK
     public function report_purchase(array $data)
     {
         return $this->create_event('purchase', $data);
+    }
+
+    /**
+     * Guzzle encodes the body before sending and throws its own \InvalidArgumentException
+     * when it cannot (for example a string that is not valid UTF-8). It is rethrown as a
+     * TopsortException, so one catch covers every SDK error. The text is not converted.
+     *
+     * @param string $path
+     * @param array $body
+     * @param string $message
+     * @return PromiseInterface
+     * @throws InvalidRequestException when the body cannot be JSON encoded, before any request is sent
+     */
+    private function post(string $path, array $body, string $message)
+    {
+        try {
+            $promise = $this->client->requestAsync('POST', $path, [
+                'json' => $body
+            ]);
+        } catch (\GuzzleHttp\Exception\InvalidArgumentException $err) {
+            throw new InvalidRequestException(
+                $message . ": the request body could not be JSON encoded (" . $err->getMessage() . ")",
+                0,
+                $err
+            );
+        }
+        return $promise->then(
+            $this->handleResponse(),
+            $this->handleException($message)
+        );
     }
 
     /**
@@ -295,5 +310,13 @@ class TopsortException extends \Exception
  * Thrown synchronously by the report_* methods when an event is invalid, before any request is sent.
  */
 class InvalidEventException extends TopsortException
+{
+}
+
+/**
+ * Thrown synchronously when a request body cannot be JSON encoded, for example a string
+ * that is not valid UTF-8, before any request is sent. The Guzzle exception is the previous one.
+ */
+class InvalidRequestException extends TopsortException
 {
 }
