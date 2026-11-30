@@ -73,12 +73,13 @@ class SDK
      * @param string $searchQuery
      * @param string|null $opaqueUserId The same user ID sent on events, so purchases can be attributed.
      * @return PromiseInterface
+     * @throws TopsortException when a product has no quality score under the same key, before any request is sent
      */
     public function create_auction($slots, ?array $products = null, ?array $qualityScores = null, $category = null, $searchQuery = null, ?string $opaqueUserId = null)
     {
         $auction = [
           "type" => "listings",
-          "slots" => (int) $slots,
+          "slots" => self::toIntValue($slots),
         ];
         if ($opaqueUserId !== null) {
           $auction["opaqueUserId"] = $opaqueUserId;
@@ -88,11 +89,11 @@ class SDK
             "ids" => self::toStringList($products),
           ];
           if ($qualityScores) {
-              $auction["products"]["qualityScores"] = array_values($qualityScores);
+              $auction["products"]["qualityScores"] = self::alignQualityScores($products, $qualityScores);
           }
         } else if ($category) {
           $auction["category"] = [
-            "id" => (string) $category,
+            "id" => self::toStringValue($category),
           ];
         } else if ($searchQuery) {
           $auction["searchQuery"] = $searchQuery;
@@ -122,13 +123,15 @@ class SDK
        'type' => 'banners',
      ], $bannerOptions);
         if (isset($auction['slots'])) {
-            $auction['slots'] = (int) $auction['slots'];
+            $auction['slots'] = self::toIntValue($auction['slots']);
         }
-        if (isset($auction['category']['id'])) {
-            $auction['category']['id'] = (string) $auction['category']['id'];
-        }
-        if (isset($auction['category']['ids']) && is_array($auction['category']['ids'])) {
-            $auction['category']['ids'] = self::toStringList($auction['category']['ids']);
+        if (isset($auction['category']) && is_array($auction['category'])) {
+            if (isset($auction['category']['id'])) {
+                $auction['category']['id'] = self::toStringValue($auction['category']['id']);
+            }
+            if (isset($auction['category']['ids']) && is_array($auction['category']['ids'])) {
+                $auction['category']['ids'] = self::toStringList($auction['category']['ids']);
+            }
         }
         $body = [
        'auctions' => [
@@ -254,11 +257,80 @@ class SDK
      * as a JSON object, and sends values with the type they hold, so both are fixed here.
      *
      * @param array<int|string, mixed> $ids
-     * @return list<string>
+     * @return list<mixed>
      */
     private static function toStringList(array $ids): array
     {
-        return array_values(array_map('strval', $ids));
+        return array_values(array_map([self::class, 'toStringValue'], $ids));
+    }
+
+    /**
+     * Scores are paired with product ids by key, because re-indexing each array on its own
+     * would pair them by position and give a score to the wrong product.
+     *
+     * @param array<int|string, mixed> $products
+     * @param array<int|string, mixed> $qualityScores
+     * @return list<mixed>
+     * @throws TopsortException when a product has no score under the same key
+     */
+    private static function alignQualityScores(array $products, array $qualityScores): array
+    {
+        if ($products === array_values($products) && $qualityScores === array_values($qualityScores)) {
+            return $qualityScores;
+        }
+        $aligned = [];
+        foreach (array_keys($products) as $key) {
+            if (!array_key_exists($key, $qualityScores)) {
+                throw new TopsortException("Auction creation failed: no quality score for product at key {$key}");
+            }
+            $aligned[] = $qualityScores[$key];
+        }
+        return $aligned;
+    }
+
+    /**
+     * Only scalars are cast. Anything else (an enum, an object, an array) is passed through
+     * so json_encode serializes it as before, or the engine rejects it with an error.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toStringValue($value)
+    {
+        if (is_int($value) || is_float($value) || is_string($value)) {
+            return (string) $value;
+        }
+        return $value;
+    }
+
+    /**
+     * Casts only numeric values that hold a whole number, so "1.5" or "abc" are sent
+     * unchanged and the engine rejects them instead of receiving a truncated value.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toIntValue($value)
+    {
+        if (is_numeric($value) && (float) $value == (int) $value) {
+            return (int) $value;
+        }
+        return $value;
+    }
+
+    /**
+     * Casts only numeric values, so a locale-formatted price like "12,50" or "1,299.00" is
+     * sent unchanged and the engine rejects it instead of recording 12.0 or 1.0.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toFloatValue($value)
+    {
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
+        return $value;
     }
 
     /**
@@ -271,16 +343,16 @@ class SDK
             return $item;
         }
         if (isset($item['productId'])) {
-            $item['productId'] = (string) $item['productId'];
+            $item['productId'] = self::toStringValue($item['productId']);
         }
         if (isset($item['vendorId'])) {
-            $item['vendorId'] = (string) $item['vendorId'];
+            $item['vendorId'] = self::toStringValue($item['vendorId']);
         }
         if (isset($item['quantity'])) {
-            $item['quantity'] = (int) $item['quantity'];
+            $item['quantity'] = self::toIntValue($item['quantity']);
         }
         if (isset($item['unitPrice'])) {
-            $item['unitPrice'] = (float) $item['unitPrice'];
+            $item['unitPrice'] = self::toFloatValue($item['unitPrice']);
         }
         return $item;
     }

@@ -140,6 +140,86 @@ final class SDKPayloadTypesTest extends TestCase
         $this->assertSame(5.25, $sentItems[0]->unitPrice);
     }
 
+    public function testQualityScoresArePairedWithProductsByKey(): void
+    {
+        $products = ['a' => 'p-2', 'b' => 'p-1'];
+        $scores = ['b' => 0.1, 'a' => 0.9];
+
+        $this->makeSdk()->create_auction(2, $products, $scores)->wait();
+
+        $sent = $this->sentBody()->auctions[0]->products;
+        $this->assertSame(['p-2', 'p-1'], $sent->ids);
+        $this->assertSame([0.9, 0.1], $sent->qualityScores);
+    }
+
+    public function testProductWithoutQualityScoreUnderSameKeyThrowsBeforeSending(): void
+    {
+        $products = array_filter(['p-1', '', 'p-3']);
+        $scores = array_filter([0.0, 0.5, 0.9]);
+
+        $this->expectException(TopsortException::class);
+        try {
+            $this->makeSdk()->create_auction(2, $products, $scores);
+        } finally {
+            $this->assertCount(0, $this->requestHistory);
+        }
+    }
+
+    public function testMalformedNumericPurchaseValuesAreSentUnchanged(): void
+    {
+        $this->makeSdk()->report_purchase([
+            'opaqueUserId' => 'user-1',
+            'items' => [
+                ['productId' => 'p-1', 'quantity' => '1.5', 'unitPrice' => '12,50'],
+                ['productId' => 'p-2', 'quantity' => 1, 'unitPrice' => '1,299.00'],
+            ],
+        ])->wait();
+
+        $items = $this->sentBody()->purchases[0]->items;
+        $this->assertSame('1.5', $items[0]->quantity);
+        $this->assertSame('12,50', $items[0]->unitPrice);
+        $this->assertSame('1,299.00', $items[1]->unitPrice);
+    }
+
+    public function testNonIntegralSlotsAreSentUnchanged(): void
+    {
+        $this->makeSdk()->create_auction('2.5', ['p-1'])->wait();
+
+        $this->assertSame('2.5', $this->sentBody()->auctions[0]->slots);
+    }
+
+    public function testNonScalarIdsArePassedThroughToJsonEncode(): void
+    {
+        $id = new class implements \JsonSerializable {
+            public function jsonSerialize(): string
+            {
+                return 'p-obj';
+            }
+        };
+
+        $this->makeSdk()->create_auction(1, [$id])->wait();
+        $this->assertSame(['p-obj'], $this->sentBody()->auctions[0]->products->ids);
+
+        $this->makeSdk()->report_purchase([
+            'opaqueUserId' => 'user-1',
+            'items' => [['productId' => $id, 'vendorId' => $id, 'unitPrice' => 1.0]],
+        ])->wait();
+        $item = $this->sentBody()->purchases[0]->items[0];
+        $this->assertSame('p-obj', $item->productId);
+        $this->assertSame('p-obj', $item->vendorId);
+    }
+
+    public function testObjectBannerCategoryIsPassedThrough(): void
+    {
+        $this->makeSdk()->create_banner_auction([
+            'slots' => 1,
+            'slotId' => 'home-top',
+            'category' => json_decode('{"id": "c-1"}'),
+        ])->wait();
+
+        $this->assertSame('c-1', $this->sentBody()->auctions[0]->category->id);
+    }
+
     public function testCorrectPurchaseIsSentUnchanged(): void
     {
         $this->makeSdk()->report_purchase([
