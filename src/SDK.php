@@ -47,18 +47,34 @@ class SDK
 
     /**
      * @param string $api_key
+     * @param array<string, mixed> $clientOptions Guzzle client options, merged over the SDK
+     *        defaults (connect_timeout 2 s, timeout 5 s). The SDK's Authorization and
+     *        User-Agent headers always win over headers passed here.
      */
-    public function __construct(string $api_key)
+    public function __construct(string $api_key, array $clientOptions = [])
     {
         $this->api_key = $api_key;
-        $this->client = new Client([
-        'base_uri' => "https://api.topsort.com",
-        'headers' => [
+        $sdkHeaders = [
           'Authorization' => "Bearer {$api_key}",
           'User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION,
           'X-User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION
-        ]
-      ]);
+        ];
+        // Guzzle defaults to 0 (wait forever), which can hang the PHP request rendering the page.
+        $options = array_merge([
+          'base_uri' => "https://api.topsort.com",
+          'connect_timeout' => 2.0,
+          'timeout' => 5.0,
+        ], $clientOptions);
+        // Header names are case-insensitive, so drop any caller header that would shadow an SDK one.
+        $headers = is_array($options['headers'] ?? null) ? $options['headers'] : [];
+        $sdkHeaderNames = array_map('strtolower', array_keys($sdkHeaders));
+        foreach (array_keys($headers) as $name) {
+            if (in_array(strtolower((string) $name), $sdkHeaderNames, true)) {
+                unset($headers[$name]);
+            }
+        }
+        $options['headers'] = array_merge($headers, $sdkHeaders);
+        $this->client = new Client($options);
     }
 
     /**
@@ -74,6 +90,7 @@ class SDK
      * @param string|null $opaqueUserId The same user ID sent on events, so purchases can be attributed.
      * @return PromiseInterface
      * @throws TopsortException when a product has no quality score under the same key, before any request is sent
+     * @throws InvalidAuctionException when products, category and searchQuery are all set, before any request is sent
      */
     public function create_auction($slots, ?array $products = null, ?array $qualityScores = null, $category = null, $searchQuery = null, ?string $opaqueUserId = null)
     {
@@ -84,6 +101,11 @@ class SDK
         if ($opaqueUserId !== null) {
           $auction["opaqueUserId"] = $opaqueUserId;
         }
+        if ($products && $category && $searchQuery) {
+            throw new InvalidAuctionException(
+                "An auction accepts at most two of products, category and searchQuery, but all three were given"
+            );
+        }
         if ($products) {
             $auction["products"] = [
             "ids" => self::toStringList($products),
@@ -91,11 +113,13 @@ class SDK
           if ($qualityScores) {
               $auction["products"]["qualityScores"] = self::alignQualityScores($products, $qualityScores);
           }
-        } else if ($category) {
+        }
+        if ($category) {
           $auction["category"] = [
             "id" => self::toStringValue($category),
           ];
-        } else if ($searchQuery) {
+        }
+        if ($searchQuery) {
           $auction["searchQuery"] = $searchQuery;
         }
         $body = [
@@ -383,6 +407,12 @@ class SDK
                 throw new TopsortException($message . ": " . $error_message, 0, $err);
             } elseif ($err instanceof ConnectException) {
                 $url = $err->getRequest()->getUri();
+                // cURL reports both timeouts as errno 28 (CURLE_OPERATION_TIMEDOUT); the stream
+                // handler only says so in the message.
+                $context = $err->getHandlerContext();
+                if (($context['errno'] ?? null) === 28 || stripos($err->getMessage(), 'timed out') !== false) {
+                    throw new TopsortException($message . ": Request to " . $url . " timed out", 0, $err);
+                }
                 throw new TopsortException($message . ": Could not connect to " . $url, 0, $err);
             }
         };
@@ -416,5 +446,12 @@ class TopsortException extends \Exception
  * Thrown synchronously by the report_* methods when an event is invalid, before any request is sent.
  */
 class InvalidEventException extends TopsortException
+{
+}
+
+/**
+ * Thrown synchronously by create_auction when an auction is invalid, before any request is sent.
+ */
+class InvalidAuctionException extends TopsortException
 {
 }

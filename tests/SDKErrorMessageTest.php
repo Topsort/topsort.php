@@ -3,7 +3,6 @@ declare(strict_types=1);
 namespace Topsort;
 
 use PHPUnit\Framework\TestCase;
-use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -17,17 +16,9 @@ final class SDKErrorMessageTest extends TestCase
      */
     private function makeSdkWithMockResponse($response): SDK
     {
-        $client = new Client([
-            'base_uri' => 'https://api.topsort.com',
+        return new SDK('test-api-key', [
             'handler' => HandlerStack::create(new MockHandler([$response])),
         ]);
-
-        $sdk = new SDK('test-api-key');
-        $clientProperty = new \ReflectionProperty(SDK::class, 'client');
-        $clientProperty->setAccessible(true);
-        $clientProperty->setValue($sdk, $client);
-
-        return $sdk;
     }
 
     public function testApiErrorBodyIsIncludedInExceptionMessage(): void
@@ -70,10 +61,34 @@ final class SDKErrorMessageTest extends TestCase
     public function testConnectionErrorNamesTheUrl(): void
     {
         $request = new Request('POST', 'https://api.topsort.com/v2/events');
-        $sdk = $this->makeSdkWithMockResponse(new ConnectException('timed out', $request));
+        $sdk = $this->makeSdkWithMockResponse(new ConnectException('Connection refused', $request, null, ['errno' => 7]));
 
         $this->expectException(TopsortException::class);
         $this->expectExceptionMessage('Event creation failed: Could not connect to https://api.topsort.com/v2/events');
+
+        $sdk->report_click(['resolvedBidId' => 'bid-123', 'opaqueUserId' => 'user-456'])->wait();
+    }
+
+    public function testCurlTimeoutIsReportedAsTimedOut(): void
+    {
+        $request = new Request('POST', 'https://api.topsort.com/v2/auctions');
+        $sdk = $this->makeSdkWithMockResponse(
+            new ConnectException('cURL error 28: Operation timed out', $request, null, ['errno' => 28])
+        );
+
+        $this->expectException(TopsortException::class);
+        $this->expectExceptionMessage('Auction creation failed: Request to https://api.topsort.com/v2/auctions timed out');
+
+        $sdk->create_auction(1, ['p1'])->wait();
+    }
+
+    public function testStreamHandlerTimeoutIsReportedAsTimedOut(): void
+    {
+        $request = new Request('POST', 'https://api.topsort.com/v2/events');
+        $sdk = $this->makeSdkWithMockResponse(new ConnectException('Connection timed out', $request));
+
+        $this->expectException(TopsortException::class);
+        $this->expectExceptionMessage('Event creation failed: Request to https://api.topsort.com/v2/events timed out');
 
         $sdk->report_click(['resolvedBidId' => 'bid-123', 'opaqueUserId' => 'user-456'])->wait();
     }
