@@ -47,18 +47,34 @@ class SDK
 
     /**
      * @param string $api_key
+     * @param array<string, mixed> $clientOptions Guzzle client options, merged over the SDK
+     *        defaults (connect_timeout 2 s, timeout 5 s). The SDK's Authorization and
+     *        User-Agent headers always win over headers passed here.
      */
-    public function __construct(string $api_key)
+    public function __construct(string $api_key, array $clientOptions = [])
     {
         $this->api_key = $api_key;
-        $this->client = new Client([
-        'base_uri' => "https://api.topsort.com",
-        'headers' => [
+        $sdkHeaders = [
           'Authorization' => "Bearer {$api_key}",
           'User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION,
           'X-User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION
-        ]
-      ]);
+        ];
+        // Guzzle defaults to 0 (wait forever), which can hang the PHP request rendering the page.
+        $options = array_merge([
+          'base_uri' => "https://api.topsort.com",
+          'connect_timeout' => 2.0,
+          'timeout' => 5.0,
+        ], $clientOptions);
+        // Header names are case-insensitive, so drop any caller header that would shadow an SDK one.
+        $headers = is_array($options['headers'] ?? null) ? $options['headers'] : [];
+        $sdkHeaderNames = array_map('strtolower', array_keys($sdkHeaders));
+        foreach (array_keys($headers) as $name) {
+            if (in_array(strtolower((string) $name), $sdkHeaderNames, true)) {
+                unset($headers[$name]);
+            }
+        }
+        $options['headers'] = array_merge($headers, $sdkHeaders);
+        $this->client = new Client($options);
     }
 
     /**
@@ -262,6 +278,12 @@ class SDK
                 throw new TopsortException($message . ": " . $error_message, 0, $err);
             } elseif ($err instanceof ConnectException) {
                 $url = $err->getRequest()->getUri();
+                // cURL reports both timeouts as errno 28 (CURLE_OPERATION_TIMEDOUT); the stream
+                // handler only says so in the message.
+                $context = $err->getHandlerContext();
+                if (($context['errno'] ?? null) === 28 || stripos($err->getMessage(), 'timed out') !== false) {
+                    throw new TopsortException($message . ": Request to " . $url . " timed out", 0, $err);
+                }
                 throw new TopsortException($message . ": Could not connect to " . $url, 0, $err);
             }
         };
