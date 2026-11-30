@@ -51,9 +51,11 @@ $topsort_client = new SDK("my_api_key", [
 - slots: Required. An integer, the number of winners to return.
 - products: Optional. An array with the IDs of the participating products.
 - qualityScores: Optional. An array of floats, one per product, in the same order.
-- category: Optional. A category ID, used when no products are given.
-- searchQuery: Optional. A search query, used only when no products or category are given (it is ignored otherwise).
+- category: Optional. A category ID.
+- searchQuery: Optional. A search query.
 - opaqueUserId: Optional. The marketplace's anonymized ID for the user. Pass the same ID you send on events, so purchases can be attributed to this auction.
+
+products, category and searchQuery are the auction's contexts. Any one or any two of them are sent together in the same auction, so a search results page can pass the search query alongside its products or category. Passing all three throws `Topsort\InvalidAuctionException` before any request is sent, because the API rejects auctions with more than two contexts.
 
 
 ```php
