@@ -287,7 +287,8 @@ class SDK
             );
         } catch (\InvalidArgumentException $err) {
             throw new InvalidRequestException(
-                $message . ": the request is invalid (" . $err->getMessage() . ")",
+                $message . ": the request is invalid (a header value is not valid and is not shown"
+                    . " because it may contain the API key)",
                 0,
                 $err
             );
@@ -486,4 +487,14 @@ class InvalidAuctionException extends TopsortException
  */
 class InvalidRequestException extends TopsortException
 {
+    /**
+     * The previous message is not appended: for a header error it quotes the header value,
+     * API key included. The message already carries the JSON encoding error text.
+     *
+     * @return \string
+     */
+    public function __toString()
+    {
+        return __CLASS__ . " {$this->message}";
+    }
 }

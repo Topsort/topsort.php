@@ -105,6 +105,8 @@ final class SDKInvalidRequestTest extends TestCase
             $this->assertInstanceOf(\InvalidArgumentException::class, $e->getPrevious());
             $this->assertNotInstanceOf(\GuzzleHttp\Exception\InvalidArgumentException::class, $e->getPrevious());
             $this->assertStringStartsWith('Auction creation failed: the request is invalid', $e->getMessage());
+            $this->assertStringNotContainsString('test-api-key', $e->getMessage());
+            $this->assertStringNotContainsString('test-api-key', (string) $e);
             $this->assertCount(1, $this->mock);
         }
     }
