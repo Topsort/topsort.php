@@ -267,7 +267,7 @@ try {
 
 `Topsort\SDK::report_purchase` requires one argument, an array with the following keys:
 
-- items: Required. An array of items, each with `productId`, `unitPrice` (the price of one unit, an int or a float, sent as given), an optional `quantity` (defaults to 1) and an optional `vendorId`.
+- items: Required. An array of items, each with `productId`, `unitPrice` (the price of one unit), an optional `quantity` (defaults to 1) and an optional `vendorId`. The SDK sends `productId` and `vendorId` as strings, `quantity` as an integer and `unitPrice` as a number, so values read as strings or integers from a database are accepted.
 - id: Optional. The marketplace's ID for the purchase, for example the order ID. Pass your own so a retried purchase keeps the same ID; otherwise the SDK generates a new one on every call.
 - opaqueUserId: Required. The marketplace's anonymized ID for the user. It must stay the same across the user's sessions and match the ID passed to `create_auction`, or purchases cannot be attributed. See the [opaqueUserId guidance](https://docs.topsort.com/en/api-reference/events/report-events) for how to generate and store it. The SDK throws a `Topsort\InvalidEventException` (a `TopsortException`) when it is missing or not a non-empty string.
 - occurredAt: Optional. A DateTime, from when the purchase happened. Defaults to the current time.
