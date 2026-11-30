@@ -109,7 +109,7 @@ $auction_result = $topsort_client->create_auction($slots, $products, null, null,
 - device: Optional. `"desktop"` (default) or `"mobile"`.
 - opaqueUserId: Optional. The same ID you send on events.
 
-`wait()` throws `Topsort\TopsortException` on an API or connection error, and the call itself throws an `\InvalidArgumentException` when the array cannot be JSON encoded.
+`wait()` throws `Topsort\TopsortException` on an API or connection error, and the call itself throws `Topsort\InvalidRequestException` (also a `TopsortException`) when the array cannot be JSON encoded, for example a string that is not valid UTF-8.
 
 ```php
 try {
@@ -119,7 +119,7 @@ try {
     "category" => ["id" => "c_shoes"],
     "opaqueUserId" => "u_7f3a9c",
   ])->wait();
-} catch (\Topsort\TopsortException | \InvalidArgumentException $e) {
+} catch (\Topsort\TopsortException $e) {
   error_log($e->getMessage());
 }
 ```
@@ -133,15 +133,14 @@ it, and with the stream handler it is sent immediately and blocks). `wait()`
 blocks until Topsort responds and throws `Topsort\TopsortException` on an API or
 connection error. The `report_*` call itself throws
 `Topsort\InvalidEventException` (also a `TopsortException`) before sending
-anything when the event is invalid, and `GuzzleHttp\Exception\InvalidArgumentException`
-(an `\InvalidArgumentException`) when the payload cannot be JSON encoded, for
-example a string that is not valid UTF-8. Keep the call inside the `try` and catch
-both:
+anything when the event is invalid, and `Topsort\InvalidRequestException` (also a
+`TopsortException`) when the payload cannot be JSON encoded, for example a string
+that is not valid UTF-8. Keep the call inside the `try`:
 
 ```php
 try {
   $topsort_client->report_click([...])->wait();
-} catch (\Topsort\TopsortException | \InvalidArgumentException $e) {
+} catch (\Topsort\TopsortException $e) {
   error_log($e->getMessage());
 }
 ```
@@ -183,7 +182,7 @@ try {
     "resolvedBidId" => "AKFU78",
     "opaqueUserId" => "u_7f3a9c",
   ])->wait();
-} catch (TopsortException | \InvalidArgumentException $e) {
+} catch (TopsortException $e) {
   error_log($e->getMessage());
 }
 ```
@@ -220,7 +219,7 @@ $impression = [
 // Report the impressions
 try {
   $topsort_client->report_impressions($impression)->wait();
-} catch (TopsortException | \InvalidArgumentException $e) {
+} catch (TopsortException $e) {
   error_log($e->getMessage());
 }
 ```
@@ -257,7 +256,7 @@ try {
     "placement" => $placement,
     "opaqueUserId" => "u_7f3a9c",
   ])->wait();
-} catch (TopsortException | \InvalidArgumentException $e) {
+} catch (TopsortException $e) {
   error_log($e->getMessage());
 }
 ```
@@ -295,7 +294,7 @@ try {
     "opaqueUserId" => "u_7f3a9c",
     "items" => $items,
   ])->wait();
-} catch (TopsortException | \InvalidArgumentException $e) {
+} catch (TopsortException $e) {
   error_log($e->getMessage());
 }
 ```

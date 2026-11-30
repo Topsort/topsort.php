@@ -127,12 +127,7 @@ class SDK
             $auction
           ]
         ];
-        return $this->client->requestAsync('POST', '/v2/auctions', [
-         'json' => $body
-     ])->then(
-         $this->handleResponse(),
-         $this->handleException('Auction creation failed')
-     );
+        return $this->post('/v2/auctions', $body, 'Auction creation failed');
     }
 
     /**
@@ -162,12 +157,7 @@ class SDK
          $auction
        ]
      ];
-        return $this->client->requestAsync('POST', '/v2/auctions', [
-       'json' => $body
-     ])->then(
-         $this->handleResponse(),
-         $this->handleException('Auction creation failed')
-     );
+        return $this->post('/v2/auctions', $body, 'Auction creation failed');
     }
 
     /**
@@ -219,12 +209,7 @@ class SDK
         } else {
           throw new \Exception("Invalid event type: {$event_type}");
         }
-        return $this->client->requestAsync('POST', '/v2/events', [
-         'json' => $payload
-      ])->then(
-          $this->handleResponse(),
-          $this->handleException('Event creation failed')
-      );
+        return $this->post('/v2/events', $payload, 'Event creation failed');
     }
 
     /**
@@ -273,6 +258,45 @@ class SDK
             $data['items'] = array_map([self::class, 'normalizePurchaseItem'], array_values($data['items']));
         }
         return $this->create_event('purchase', $data);
+    }
+
+    /**
+     * Guzzle encodes the body before sending and throws its own \InvalidArgumentException
+     * when it cannot (for example a string that is not valid UTF-8). It is rethrown as a
+     * TopsortException, so one catch covers every SDK error. The text is not converted.
+     * Guzzle also throws a plain \InvalidArgumentException for an invalid header value, for
+     * example an API key that ends in a newline. It is rethrown the same way.
+     *
+     * @param string $path
+     * @param array $body
+     * @param string $message
+     * @return PromiseInterface
+     * @throws InvalidRequestException when the body cannot be JSON encoded or a header value is invalid, before any request is sent
+     */
+    private function post(string $path, array $body, string $message)
+    {
+        try {
+            $promise = $this->client->requestAsync('POST', $path, [
+                'json' => $body
+            ]);
+        } catch (\GuzzleHttp\Exception\InvalidArgumentException $err) {
+            throw new InvalidRequestException(
+                $message . ": the request body could not be JSON encoded (" . $err->getMessage() . ")",
+                0,
+                $err
+            );
+        } catch (\InvalidArgumentException $err) {
+            throw new InvalidRequestException(
+                $message . ": the request is invalid (a header value is not valid and is not shown"
+                    . " because it may contain the API key)",
+                0,
+                $err
+            );
+        }
+        return $promise->then(
+            $this->handleResponse(),
+            $this->handleException($message)
+        );
     }
 
     /**
@@ -454,4 +478,23 @@ class InvalidEventException extends TopsortException
  */
 class InvalidAuctionException extends TopsortException
 {
+}
+
+/**
+ * Thrown synchronously when a request body cannot be JSON encoded, for example a string
+ * that is not valid UTF-8, or when a header value is invalid, for example an API key that ends
+ * in a newline. Nothing is sent. The Guzzle exception is the previous one.
+ */
+class InvalidRequestException extends TopsortException
+{
+    /**
+     * The previous message is not appended: for a header error it quotes the header value,
+     * API key included. The message already carries the JSON encoding error text.
+     *
+     * @return \string
+     */
+    public function __toString()
+    {
+        return __CLASS__ . " {$this->message}";
+    }
 }
