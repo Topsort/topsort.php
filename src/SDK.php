@@ -78,21 +78,21 @@ class SDK
     {
         $auction = [
           "type" => "listings",
-          "slots" => $slots,
+          "slots" => (int) $slots,
         ];
         if ($opaqueUserId !== null) {
           $auction["opaqueUserId"] = $opaqueUserId;
         }
         if ($products) {
             $auction["products"] = [
-            "ids" => $products,
+            "ids" => self::toStringList($products),
           ];
           if ($qualityScores) {
-              $auction["products"]["qualityScores"] = $qualityScores;
+              $auction["products"]["qualityScores"] = array_values($qualityScores);
           }
         } else if ($category) {
           $auction["category"] = [
-            "id" => $category,
+            "id" => (string) $category,
           ];
         } else if ($searchQuery) {
           $auction["searchQuery"] = $searchQuery;
@@ -121,6 +121,15 @@ class SDK
         $auction = array_merge([
        'type' => 'banners',
      ], $bannerOptions);
+        if (isset($auction['slots'])) {
+            $auction['slots'] = (int) $auction['slots'];
+        }
+        if (isset($auction['category']['id'])) {
+            $auction['category']['id'] = (string) $auction['category']['id'];
+        }
+        if (isset($auction['category']['ids']) && is_array($auction['category']['ids'])) {
+            $auction['category']['ids'] = self::toStringList($auction['category']['ids']);
+        }
         $body = [
        'auctions' => [
          $auction
@@ -233,7 +242,47 @@ class SDK
      */
     public function report_purchase(array $data)
     {
+        if (isset($data['items']) && is_array($data['items'])) {
+            $data['items'] = array_map([self::class, 'normalizePurchaseItem'], array_values($data['items']));
+        }
         return $this->create_event('purchase', $data);
+    }
+
+    /**
+     * The engine rejects the whole body with 400 when a field has the wrong JSON type.
+     * PHP sends an array with non-sequential keys (left by array_filter or array_unique)
+     * as a JSON object, and sends values with the type they hold, so both are fixed here.
+     *
+     * @param array<int|string, mixed> $ids
+     * @return list<string>
+     */
+    private static function toStringList(array $ids): array
+    {
+        return array_values(array_map('strval', $ids));
+    }
+
+    /**
+     * @param mixed $item
+     * @return mixed
+     */
+    private static function normalizePurchaseItem($item)
+    {
+        if (!is_array($item)) {
+            return $item;
+        }
+        if (isset($item['productId'])) {
+            $item['productId'] = (string) $item['productId'];
+        }
+        if (isset($item['vendorId'])) {
+            $item['vendorId'] = (string) $item['vendorId'];
+        }
+        if (isset($item['quantity'])) {
+            $item['quantity'] = (int) $item['quantity'];
+        }
+        if (isset($item['unitPrice'])) {
+            $item['unitPrice'] = (float) $item['unitPrice'];
+        }
+        return $item;
     }
 
     /**
