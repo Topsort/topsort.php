@@ -73,6 +73,7 @@ class SDK
      * @param string $searchQuery
      * @param string|null $opaqueUserId The same user ID sent on events, so purchases can be attributed.
      * @return PromiseInterface
+     * @throws InvalidAuctionException when products, category and searchQuery are all set, before any request is sent
      */
     public function create_auction($slots, ?array $products = null, ?array $qualityScores = null, $category = null, $searchQuery = null, ?string $opaqueUserId = null)
     {
@@ -83,6 +84,11 @@ class SDK
         if ($opaqueUserId !== null) {
           $auction["opaqueUserId"] = $opaqueUserId;
         }
+        if ($products && $category && $searchQuery) {
+            throw new InvalidAuctionException(
+                "An auction accepts at most two of products, category and searchQuery, but all three were given"
+            );
+        }
         if ($products) {
             $auction["products"] = [
             "ids" => $products,
@@ -90,11 +96,13 @@ class SDK
           if ($qualityScores) {
               $auction["products"]["qualityScores"] = $qualityScores;
           }
-        } else if ($category) {
+        }
+        if ($category) {
           $auction["category"] = [
             "id" => $category,
           ];
-        } else if ($searchQuery) {
+        }
+        if ($searchQuery) {
           $auction["searchQuery"] = $searchQuery;
         }
         $body = [
@@ -295,5 +303,12 @@ class TopsortException extends \Exception
  * Thrown synchronously by the report_* methods when an event is invalid, before any request is sent.
  */
 class InvalidEventException extends TopsortException
+{
+}
+
+/**
+ * Thrown synchronously by create_auction when an auction is invalid, before any request is sent.
+ */
+class InvalidAuctionException extends TopsortException
 {
 }
