@@ -26,6 +26,25 @@ composer require topsort/sdk
 All operations are driven by our [OpenAPI documentation](https://docs.topsort.com/reference/integration-overview),
 so all methods maps directly to the API description.
 
+## Configuration: timeouts and client options
+By default the SDK waits at most 2 seconds to connect and 5 seconds for the whole
+request. When a request takes longer, `wait()` throws `Topsort\TopsortException`
+with a message that says the request timed out, so a slow API cannot block the
+page that is being rendered.
+
+The constructor takes an optional second argument, an array of
+[Guzzle request options](https://docs.guzzlephp.org/en/stable/request-options.html)
+merged over those defaults. Use it to change the timeouts, add a proxy or add your
+own headers. The SDK always sends its own `Authorization` and `User-Agent`
+headers, even if you pass them here.
+
+```php
+$topsort_client = new SDK("my_api_key", [
+    "connect_timeout" => 1,
+    "timeout" => 2,
+]);
+```
+
 ## Usage: Running an auction
 `Topsort\SDK::create_auction` runs a sponsored listings auction and returns a promise. It takes:
 
@@ -127,7 +146,8 @@ try {
 }
 ```
 
-The SDK sets no request timeout, so a slow response keeps `wait()` blocked. Where
+`wait()` blocks until Topsort responds or the timeout is reached (5 seconds by
+default, see [Configuration](#configuration-timeouts-and-client-options)). Where
 possible, report events after the response has been sent to the shopper, for
 example after `fastcgi_finish_request()`.
 

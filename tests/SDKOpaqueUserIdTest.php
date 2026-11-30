@@ -3,7 +3,6 @@ declare(strict_types=1);
 namespace Topsort;
 
 use PHPUnit\Framework\TestCase;
-use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
@@ -25,17 +24,7 @@ final class SDKOpaqueUserIdTest extends TestCase
         $stack = HandlerStack::create($this->mock);
         $stack->push($history);
 
-        $client = new Client([
-            'base_uri' => 'https://api.topsort.com',
-            'handler' => $stack,
-        ]);
-
-        $sdk = new SDK('test-api-key');
-        $clientProperty = new \ReflectionProperty(SDK::class, 'client');
-        $clientProperty->setAccessible(true);
-        $clientProperty->setValue($sdk, $client);
-
-        return $sdk;
+        return new SDK('test-api-key', ['handler' => $stack]);
     }
 
     /**
