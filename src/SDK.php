@@ -47,18 +47,34 @@ class SDK
 
     /**
      * @param string $api_key
+     * @param array<string, mixed> $clientOptions Guzzle client options, merged over the SDK
+     *        defaults (connect_timeout 2 s, timeout 5 s). The SDK's Authorization and
+     *        User-Agent headers always win over headers passed here.
      */
-    public function __construct(string $api_key)
+    public function __construct(string $api_key, array $clientOptions = [])
     {
         $this->api_key = $api_key;
-        $this->client = new Client([
-        'base_uri' => "https://api.topsort.com",
-        'headers' => [
+        $sdkHeaders = [
           'Authorization' => "Bearer {$api_key}",
           'User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION,
           'X-User-Agent' => "Topsort/PHP-SDK ".TOPSORT_SDK_VERSION
-        ]
-      ]);
+        ];
+        // Guzzle defaults to 0 (wait forever), which can hang the PHP request rendering the page.
+        $options = array_merge([
+          'base_uri' => "https://api.topsort.com",
+          'connect_timeout' => 2.0,
+          'timeout' => 5.0,
+        ], $clientOptions);
+        // Header names are case-insensitive, so drop any caller header that would shadow an SDK one.
+        $headers = is_array($options['headers'] ?? null) ? $options['headers'] : [];
+        $sdkHeaderNames = array_map('strtolower', array_keys($sdkHeaders));
+        foreach (array_keys($headers) as $name) {
+            if (in_array(strtolower((string) $name), $sdkHeaderNames, true)) {
+                unset($headers[$name]);
+            }
+        }
+        $options['headers'] = array_merge($headers, $sdkHeaders);
+        $this->client = new Client($options);
     }
 
     /**
@@ -73,28 +89,37 @@ class SDK
      * @param string $searchQuery
      * @param string|null $opaqueUserId The same user ID sent on events, so purchases can be attributed.
      * @return PromiseInterface
+     * @throws TopsortException when a product has no quality score under the same key, before any request is sent
+     * @throws InvalidAuctionException when products, category and searchQuery are all set, before any request is sent
      */
     public function create_auction($slots, ?array $products = null, ?array $qualityScores = null, $category = null, $searchQuery = null, ?string $opaqueUserId = null)
     {
         $auction = [
           "type" => "listings",
-          "slots" => $slots,
+          "slots" => self::toIntValue($slots),
         ];
         if ($opaqueUserId !== null) {
           $auction["opaqueUserId"] = $opaqueUserId;
         }
+        if ($products && $category && $searchQuery) {
+            throw new InvalidAuctionException(
+                "An auction accepts at most two of products, category and searchQuery, but all three were given"
+            );
+        }
         if ($products) {
             $auction["products"] = [
-            "ids" => $products,
+            "ids" => self::toStringList($products),
           ];
           if ($qualityScores) {
-              $auction["products"]["qualityScores"] = $qualityScores;
+              $auction["products"]["qualityScores"] = self::alignQualityScores($products, $qualityScores);
           }
-        } else if ($category) {
+        }
+        if ($category) {
           $auction["category"] = [
-            "id" => $category,
+            "id" => self::toStringValue($category),
           ];
-        } else if ($searchQuery) {
+        }
+        if ($searchQuery) {
           $auction["searchQuery"] = $searchQuery;
         }
         $body = [
@@ -116,6 +141,17 @@ class SDK
         $auction = array_merge([
        'type' => 'banners',
      ], $bannerOptions);
+        if (isset($auction['slots'])) {
+            $auction['slots'] = self::toIntValue($auction['slots']);
+        }
+        if (isset($auction['category']) && is_array($auction['category'])) {
+            if (isset($auction['category']['id'])) {
+                $auction['category']['id'] = self::toStringValue($auction['category']['id']);
+            }
+            if (isset($auction['category']['ids']) && is_array($auction['category']['ids'])) {
+                $auction['category']['ids'] = self::toStringList($auction['category']['ids']);
+            }
+        }
         $body = [
        'auctions' => [
          $auction
@@ -218,6 +254,9 @@ class SDK
      */
     public function report_purchase(array $data)
     {
+        if (isset($data['items']) && is_array($data['items'])) {
+            $data['items'] = array_map([self::class, 'normalizePurchaseItem'], array_values($data['items']));
+        }
         return $this->create_event('purchase', $data);
     }
 
@@ -260,6 +299,112 @@ class SDK
     }
 
     /**
+     * The engine rejects the whole body with 400 when a field has the wrong JSON type.
+     * PHP sends an array with non-sequential keys (left by array_filter or array_unique)
+     * as a JSON object, and sends values with the type they hold, so both are fixed here.
+     *
+     * @param array<int|string, mixed> $ids
+     * @return list<mixed>
+     */
+    private static function toStringList(array $ids): array
+    {
+        return array_values(array_map([self::class, 'toStringValue'], $ids));
+    }
+
+    /**
+     * Scores are paired with product ids by key, because re-indexing each array on its own
+     * would pair them by position and give a score to the wrong product.
+     *
+     * @param array<int|string, mixed> $products
+     * @param array<int|string, mixed> $qualityScores
+     * @return list<mixed>
+     * @throws TopsortException when a product has no score under the same key
+     */
+    private static function alignQualityScores(array $products, array $qualityScores): array
+    {
+        if ($products === array_values($products) && $qualityScores === array_values($qualityScores)) {
+            return $qualityScores;
+        }
+        $aligned = [];
+        foreach (array_keys($products) as $key) {
+            if (!array_key_exists($key, $qualityScores)) {
+                throw new TopsortException("Auction creation failed: no quality score for product at key {$key}");
+            }
+            $aligned[] = $qualityScores[$key];
+        }
+        return $aligned;
+    }
+
+    /**
+     * Only scalars are cast. Anything else (an enum, an object, an array) is passed through
+     * so json_encode serializes it as before, or the engine rejects it with an error.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toStringValue($value)
+    {
+        if (is_int($value) || is_float($value) || is_string($value)) {
+            return (string) $value;
+        }
+        return $value;
+    }
+
+    /**
+     * Casts only numeric values that hold a whole number, so "1.5" or "abc" are sent
+     * unchanged and the engine rejects them instead of receiving a truncated value.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toIntValue($value)
+    {
+        if (is_numeric($value) && (float) $value == (int) $value) {
+            return (int) $value;
+        }
+        return $value;
+    }
+
+    /**
+     * Casts only numeric values, so a locale-formatted price like "12,50" or "1,299.00" is
+     * sent unchanged and the engine rejects it instead of recording 12.0 or 1.0.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function toFloatValue($value)
+    {
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
+        return $value;
+    }
+
+    /**
+     * @param mixed $item
+     * @return mixed
+     */
+    private static function normalizePurchaseItem($item)
+    {
+        if (!is_array($item)) {
+            return $item;
+        }
+        if (isset($item['productId'])) {
+            $item['productId'] = self::toStringValue($item['productId']);
+        }
+        if (isset($item['vendorId'])) {
+            $item['vendorId'] = self::toStringValue($item['vendorId']);
+        }
+        if (isset($item['quantity'])) {
+            $item['quantity'] = self::toIntValue($item['quantity']);
+        }
+        if (isset($item['unitPrice'])) {
+            $item['unitPrice'] = self::toFloatValue($item['unitPrice']);
+        }
+        return $item;
+    }
+
+    /**
      * @return callable(ResponseInterface): array
     */
     private function handleResponse()
@@ -285,6 +430,12 @@ class SDK
                 throw new TopsortException($message . ": " . $error_message, 0, $err);
             } elseif ($err instanceof ConnectException) {
                 $url = $err->getRequest()->getUri();
+                // cURL reports both timeouts as errno 28 (CURLE_OPERATION_TIMEDOUT); the stream
+                // handler only says so in the message.
+                $context = $err->getHandlerContext();
+                if (($context['errno'] ?? null) === 28 || stripos($err->getMessage(), 'timed out') !== false) {
+                    throw new TopsortException($message . ": Request to " . $url . " timed out", 0, $err);
+                }
                 throw new TopsortException($message . ": Could not connect to " . $url, 0, $err);
             }
         };
@@ -318,6 +469,13 @@ class TopsortException extends \Exception
  * Thrown synchronously by the report_* methods when an event is invalid, before any request is sent.
  */
 class InvalidEventException extends TopsortException
+{
+}
+
+/**
+ * Thrown synchronously by create_auction when an auction is invalid, before any request is sent.
+ */
+class InvalidAuctionException extends TopsortException
 {
 }
 
