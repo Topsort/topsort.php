@@ -13,12 +13,13 @@ final class SDKInvalidRequestTest extends TestCase
     /** @var MockHandler */
     private $mock;
 
-    private function makeSdk(): SDK
+    private function makeSdk(array $headers = []): SDK
     {
         $this->mock = new MockHandler([new Response(200, [], '{}')]);
         $client = new Client([
             'base_uri' => 'https://api.topsort.com',
             'handler' => HandlerStack::create($this->mock),
+            'headers' => $headers,
         ]);
 
         $sdk = new SDK('test-api-key');
@@ -90,6 +91,22 @@ final class SDKInvalidRequestTest extends TestCase
                 'opaqueUserId' => 'user-456',
             ]);
         }, 'Event creation failed');
+    }
+
+    public function testApiKeyWithTrailingNewlineThrowsInvalidRequest(): void
+    {
+        // Same Authorization header the SDK constructor builds from a key read from an env file.
+        $sdk = $this->makeSdk(['Authorization' => "Bearer test-api-key\n"]);
+        try {
+            $sdk->create_auction(2, ['ids' => ['p1']]);
+            $this->fail('Expected InvalidRequestException');
+        } catch (InvalidRequestException $e) {
+            $this->assertInstanceOf(TopsortException::class, $e);
+            $this->assertInstanceOf(\InvalidArgumentException::class, $e->getPrevious());
+            $this->assertNotInstanceOf(\GuzzleHttp\Exception\InvalidArgumentException::class, $e->getPrevious());
+            $this->assertStringStartsWith('Auction creation failed: the request is invalid', $e->getMessage());
+            $this->assertCount(1, $this->mock);
+        }
     }
 
     public function testValidUtf8TextIsSentUnchanged(): void

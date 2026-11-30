@@ -225,12 +225,14 @@ class SDK
      * Guzzle encodes the body before sending and throws its own \InvalidArgumentException
      * when it cannot (for example a string that is not valid UTF-8). It is rethrown as a
      * TopsortException, so one catch covers every SDK error. The text is not converted.
+     * Guzzle also throws a plain \InvalidArgumentException for an invalid header value, for
+     * example an API key that ends in a newline. It is rethrown the same way.
      *
      * @param string $path
      * @param array $body
      * @param string $message
      * @return PromiseInterface
-     * @throws InvalidRequestException when the body cannot be JSON encoded, before any request is sent
+     * @throws InvalidRequestException when the body cannot be JSON encoded or a header value is invalid, before any request is sent
      */
     private function post(string $path, array $body, string $message)
     {
@@ -241,6 +243,12 @@ class SDK
         } catch (\GuzzleHttp\Exception\InvalidArgumentException $err) {
             throw new InvalidRequestException(
                 $message . ": the request body could not be JSON encoded (" . $err->getMessage() . ")",
+                0,
+                $err
+            );
+        } catch (\InvalidArgumentException $err) {
+            throw new InvalidRequestException(
+                $message . ": the request is invalid (" . $err->getMessage() . ")",
                 0,
                 $err
             );
@@ -315,7 +323,8 @@ class InvalidEventException extends TopsortException
 
 /**
  * Thrown synchronously when a request body cannot be JSON encoded, for example a string
- * that is not valid UTF-8, before any request is sent. The Guzzle exception is the previous one.
+ * that is not valid UTF-8, or when a header value is invalid, for example an API key that ends
+ * in a newline. Nothing is sent. The Guzzle exception is the previous one.
  */
 class InvalidRequestException extends TopsortException
 {
